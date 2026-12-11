@@ -298,9 +298,42 @@ paths, key names and formats (digits → `9`) were written.
   a **trailing minus** for negatives (`9-`); balance fields are unsigned
   integer strings; `chargePaymentFlag` is a letter code.
 
+## Driver (`feat/santander-driver`, written 2026-12-11)
+
+Code and pure-parser tests only, over fakes; **not yet live-verified**.
+
+- **Shape.** `banks/santander/config.ts` (hosts, endpoints, product map, header
+  allowlist, all cited); pure parsers `login-answer.ts` (grant + accounts from
+  the token answer), `properties.ts` (read config from the public bundle),
+  `reads.ts` (`balances`/`transactions` bodies and answers, `judgeApiAnswer`,
+  header assembly), `login-flow.ts` (request matchers). Playwright glue in
+  `node/banks/santander-driver.ts`, lazy-loaded; one line in `node.ts`.
+- **Login.** Ends on the page's own `oauth2/token` answer and the
+  `session/v1/parameters` request; `access_token` and the four product fields
+  come from the token answer; identity in the answer is dropped.
+- **Reads.** `readMode: 'http'`; `cuentas` from the captured grant (no request);
+  `saldo`/`movimientos` POST `balances`/`transactions` with
+  `{accountId, currency, commercialGroup[, openingDate, closingDate]}`;
+  `movimientos` defaults to a 90-day window and reports `cobertura`; `tarjetas`
+  → `NotYetSupported` (`TCR` not observed). `401` → `NotAuthenticated`, `403`
+  or a non-JSON `200` → `BankBlocked`; one attempt, no retry (ADR-004/015).
+- **Read-header source — unresolved, blocks live use.** ADR
+  `santander-read-headers-source` (Proposed) has the driver take
+  `x-santander-client-id`, `x-schema-id`, `x-b3-spanid` and the service base URL
+  from the plain public `properties.js` (`propertiesGlobalCuentas`), and
+  `x-client-code` and `x-organization-code` from the page's own
+  `session/v1/parameters` call. **This disagrees with the equality probe above**,
+  which found `x-client-code` and `x-organization-code` *equal between the public
+  config and the page* (so present in some public config), while a 2026-12-11
+  fetch of `properties.js` found neither code in `propertiesGlobalCuentas`. The
+  first attended login must settle where those two codes come from before this
+  driver is trusted; until then the header source is a guess the ADR records.
+
 ## Not yet observed
 
 - The `accountId` concatenation compared on the wire (the driver's first live
   login).
+- **Where `x-client-code` and `x-organization-code` come from** (public config
+  object vs. the page's `session/v1/parameters` call) — see Driver above.
 - How far back `transactions` goes; paging.
 - Credit-card reads (`TCR`) and their service; what a read answers past `exp`.
