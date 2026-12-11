@@ -4,8 +4,9 @@ import { unexpected } from './reads.js';
 /**
  * Pure reading of the accounts app's plain public config
  * (`Saldos/assets/web/properties.js`, ADR-018, ADR santander-read-headers-source):
- * `var propertiesGlobalCuentas = { KEY: "value", … }`, unquoted keys and
- * double-quoted values (observed 2026-12-11). cta takes four values by key;
+ * `var propertiesGlobalCuentas = { KEY: 'value', … }`, unquoted keys and
+ * single-quoted values (observed 2026-12-11; double quotes are accepted too).
+ * cta takes four values by key;
  * a missing or malformed key fails the login naming it, never a guess. No value
  * is recorded in the repo: this parses the file fetched fresh at login.
  */
@@ -15,6 +16,41 @@ export interface SantanderReadConfig {
   readonly schemaId: string;
   readonly spanId: string;
   readonly serviceBaseUrl: string;
+}
+
+/**
+ * Line and block comments removed, honouring string literals so a `//` inside a
+ * URL value (`https://…`) stays. The public config carries `// …` notes between
+ * keys (observed 2026-12-11); each becomes one space to keep token boundaries.
+ */
+function stripComments(src: string): string {
+  let out = '';
+  let quote: string | undefined;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (quote) {
+      out += c;
+      if (c === '\\') out += src[++i] ?? '';
+      else if (c === quote) quote = undefined;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      out += c;
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      out += ' ';
+      if (i < src.length) out += '\n';
+    } else if (c === '/' && src[i + 1] === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+      i++;
+      out += ' ';
+    } else {
+      out += c;
+    }
+  }
+  return out;
 }
 
 /** The `{…}` that starts at `open`, honouring string literals. */
@@ -43,17 +79,17 @@ function configObject(js: string): string {
   return balanced(js, assign.index + assign[0].length - 1);
 }
 
-/** A key's double-quoted value, or undefined; keys are unquoted identifiers. */
+/** A key's single- or double-quoted value, or undefined; keys are unquoted identifiers. */
 function stringValue(obj: string, key: string): string | undefined {
-  const m = new RegExp(`(?:^|[,{]\\s*)${key}\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(obj);
-  return m?.[1];
+  const m = new RegExp(`(?:^|[,{]\\s*)${key}\\s*:\\s*(['"])((?:\\\\.|(?!\\1)[^\\\\])*)\\1`).exec(obj);
+  return m?.[2];
 }
 
 // An id value is a short token (no spaces); the service value is a URL.
 const ID = /^[\w.\-:]{1,120}$/;
 
-export function parseReadConfig(js: string): SantanderReadConfig {
-  const obj = configObject(js);
+export function parseReadConfig(rawJs: string): SantanderReadConfig {
+  const obj = configObject(stripComments(rawJs));
   const keys = SANTANDER.configKeys;
   const id = (key: string) => {
     const v = stringValue(obj, key);
