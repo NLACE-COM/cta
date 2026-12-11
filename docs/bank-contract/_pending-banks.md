@@ -25,16 +25,24 @@ outside the repo and are deleted afterwards.
 
 ---
 
-## Santander (`santander`, code 037) — most advanced
+## Santander (`santander`, code 037) — blocked by the bank (2026-12-11)
 
-**Readable under ADR-004?** Looks yes, pending the first live login. The spike
-(2026-10-14/15, upstream) met the evidence gate: `balances` and `transactions`
-answered `200` from Node with the seven allowlisted headers only, no cookies,
-within the ~10-minute session; no CAPTCHA and no second factor at login were
-seen across five attended logins. Akamai Bot Manager and behavioural fraud
-scoring run, but did not block a plain visible Playwright Chromium. If they
-challenge the driver's browser at login, the driver stops with the bank's words
-(ADR-004).
+**Readable under ADR-004?** **No, as observed on 2026-12-11.** The driver was
+written (code + fake tests) and taken to two attended logins in cta's visible
+Playwright Chromium; the bank refused the sign-in, showing its own message:
+«Ocurrió un error al ingresar a tu banco en línea. Por favor, inténtalo
+nuevamente. Si el error persiste, vuelve más tarde.» The same person's ordinary
+browser signs in, so this is the bank declining the automated browser. No grant
+was obtained; the driver was never live-verified. Reading it would need evading
+the control (ADR-004 forbids it), so the outcome is "not readable today", not a
+workaround. Details and the verbatim message in `docs/bank-contract/santander.md`
+("Login refused in an automated browser").
+
+Earlier context (upstream spike 2026-10-14/15): `balances`/`transactions`
+answered `200` from Node with the seven allowlisted headers within the ~10-minute
+session, and a plain visible Playwright Chromium was not blocked then. The
+2026-12-11 refusal is a change from that; the bank's own words ("vuelve más
+tarde") leave open whether it is permanent.
 
 **Already in the repo**
 - Contract: `docs/bank-contract/santander.md` (login, session, reads, formats, equality probe).
@@ -42,36 +50,23 @@ challenge the driver's browser at login, the driver stops with the bank's words
   `2026-10-14-santander-accounts-from-the-login-answer.md`.
 - Roadmap row: `santander` driver `login + reads` is 📋 planned.
 
-**Missing**
-- The driver itself: `packages/core/src/banks/santander/` (config + pure parsers
+**Written, then blocked**
+- The driver exists: `packages/core/src/banks/santander/` (config + pure parsers
   + tests) and `packages/core/src/node/banks/santander-driver.ts` (Playwright
-  glue), plus one line in `node.ts` `defaultDrivers`/exports and a Roadmap tick.
-- One wire fact still unobserved: the `accountId` concatenation
-  (`OFICINACONTRATO` + `NUMEROCONTRATO`) compared on the wire. The driver's first
-  live login confirms it; a mismatch fails that login naming the step (per the
-  accounts ADR). Also unobserved: how far back `transactions` pages, and
-  credit-card (`TCR`) reads — out of scope (`tarjetas` → `NotYetSupported`).
+  glue), plus the `node.ts` line. Fake tests only; `readMode: 'http'`; scope
+  `cuentas`/`saldo`/`movimientos`, `tarjetas` → `NotYetSupported`.
+- It was never live-verified: the two attended logins (above) were refused by the
+  bank, so no grant was ever obtained and no read ran against a live session.
+- Still unobserved, now behind the block: the `accountId` concatenation
+  (`OFICINACONTRATO` + `NUMEROCONTRATO`) on the wire; where `x-client-code` and
+  `x-organization-code` come from (ADR `santander-read-headers-source`, Proposed);
+  how far back `transactions` pages; credit-card (`TCR`) reads.
 
-**Because the ADRs are accepted and the contract records the evidence, the
-driver can be written now with tests over synthetic fakes, then live-verified in
-one attended login.** The public read headers live in a plain, unauthenticated
-file (`/UI.Web.HB/Private_new/Saldos/assets/web/properties.js`), so the
-properties parser can be pinned to the real file shape with public GETs (no
-login, no cookies) — the same way the contract was recorded — if Cristian
-approves fetching the public bundles ahead of the login.
-
-**Spike = live verification (one attended login, ~10 min of reads)**
-What Cristian sees and does:
-1. A normal browser window opens on `mibanco.santander.cl`. He logs in with his
-   RUT and clave (and a second factor only if the bank asks — none was seen).
-2. On landing, `cta` captures the token from the page's own `oauth2/token`
-   answer and closes the window. No clicks after his typing.
-3. Within ~10 minutes, `cta cuentas/saldo/movimientos --banco santander` must
-   answer. The probe records: the `accountId` built vs. the wire value, that
-   `balances`/`transactions` answer `200` with config-built headers, and the
-   movement amount format. No real figures leave the machine.
-Driver scope: `cuentas`, `saldo`, `movimientos` (with `--desde`/`--hasta`);
-`tarjetas` → `NotYetSupported`.
+**Pre-flight public observation (2026-12-11, public GETs, no session):** the read
+config file `/UI.Web.HB/Private_new/Saldos/assets/web/properties.js` is public
+and parses; it mixes single/double-quoted values and carries `//` comments, which
+the parser now handles. This is the only part confirmed against reality; the live
+read path remains unexercised because of the block.
 
 ---
 
@@ -106,7 +101,7 @@ Pre-login, inside the visible browser (the public GETs above are already done):
   server-rendered), and any bot-management / CAPTCHA / fingerprint scripts on the
   login host. If a CAPTCHA or bot wall blocks the visible browser, the spike
   stops and the bank's words are recorded: result "no readable under ADR-004".
-Attended login (Cristian at the keyboard):
+Attended login (account holder at the keyboard):
 1. Open Itaú personas login in a visible browser; he types RUT + clave and any
    second factor. Record whether a second factor is required at login and of
    which kind.
@@ -161,7 +156,7 @@ cookies)**
 **Spike plan (attended, observe only — no driver yet)**
 Pre-login, inside the visible browser (the public GETs above are already done);
 note Banco de Chile may require a second factor on login itself — record it if so.
-Attended login (Cristian at the keyboard):
+Attended login (account holder at the keyboard):
 1. Open the personas login in a visible browser; he types everything. Record the
    second-factor requirement at login and its kind.
 2. Watch the network after landing (metadata + shapes only): what authorizes
@@ -171,35 +166,22 @@ Attended login (Cristian at the keyboard):
 
 ---
 
-## Drafts for upstream contribution — DO NOT open without Cristian's OK
+## Upstream contribution (authorized 2026-12-11)
 
-Per the task, nothing is opened on `albertomarturelo/cta` (issues, PRs,
-comments) without Cristian's explicit approval, which he requests himself. These
-English drafts are ready for when he says go. Until then they live here and in
-the fork's PR bodies only.
+Contributing this work to `albertomarturelo/cta` was authorized on 2026-12-11.
+PRs are opened from this fork (`NLACE-COM/cta`), small and separate, following
+the upstream `CONTRIBUTING.md` and the project's language and conventions; no
+merges, no review requests to particular people. Every piece is scanned with
+`scripts/pii-scan.sh` first: no account data, no personal facts, no identity of
+whose account was observed, no bank client IDs (ADR-009). Bodies describe shapes
+and observations, not people.
 
-### Draft PR to upstream — Santander driver (after it ships in the fork)
-> **Title:** feat: add the Santander driver (cuentas, saldo, movimientos)
->
-> **Body:** Implements the `santander` driver (readMode `http`) behind the two
-> accepted ADRs (`santander-reads-over-http`,
-> `santander-accounts-from-the-login-answer`) and the recorded contract. Login
-> ends on the `oauth2/token` answer; the grant and a four-field-per-product
-> subset come from it (identity dropped unparsed); read headers come from the
-> app's plain public config; `cuentas`/`saldo`/`movimientos` read `balances` and
-> `transactions` within the ~10-minute session; `tarjetas` → `NotYetSupported`.
-> Tests run on synthetic bundles and fakes; live-verified once against a real
-> account. No bank client IDs in the repo.
-
-### Draft issue to upstream — Itaú / Banco de Chile spikes
-> **Title:** Spike: is <bank> readable under ADR-004? (login + reads)
->
-> **Body:** Observe, on a live personas account, whether <bank> can be read
-> without evading any control: login flow and second factor, what authorizes
-> reads (bearer vs cookies), a RUT-free accounts source, balances/movements
-> shapes and date range, session lifetime, and whether a read answers `200` from
-> Node with the page's own headers (ADR-015 gate). Outcome: a contract doc, or
-> "not readable under ADR-004" with the bank's words.
-
-(Open only with Cristian's OK. Bodies are generic — no account details, no
-personal facts, no bank client IDs; ADR-009, GH-43.)
+The contributions:
+1. The Santander read-config parser fix (quotes + comments), with its test.
+2. The Santander contract update: the 2026-12-11 attended logins in a visible
+   Playwright Chromium, the bank's verbatim refusal, and the capture fix; the
+   conclusion that it is not readable under ADR-004 today.
+3. The Itaú and Banco de Chile public findings (Imperva edge, CSP, hCaptcha) as
+   pending-contract notes.
+4. The Santander driver as a **draft** PR — clearly never live-verified and
+   blocked by the bank — plus the Proposed ADR `santander-read-headers-source`.
