@@ -92,31 +92,47 @@ export class SantanderDriver implements BankDriver {
       const context = await browser.newContext();
       const page = await context.newPage();
       const timeout = this.options.loginTimeoutMs ?? FIVE_MINUTES;
-      // Armed before the first load, so an answer that beats the landing counts.
-      const tokenAnswer = context.waitForEvent('response', {
-        predicate: (r: Response) => isTokenCall(r.request().method(), r.url()),
-        timeout,
+      // The DSS token endpoint can answer more than once in a normal login (an
+      // earlier non-200 step before the real grant), so the decisive signal is
+      // the FIRST 200 — its answer carries access_token and the products — not
+      // the first response at that path. Listening is armed before the first
+      // load so an answer that beats the landing still counts.
+      let resolveToken!: (r: Response) => void;
+      const token200 = new Promise<Response>((res) => {
+        resolveToken = res;
       });
-      tokenAnswer.catch(() => undefined); // awaited below
+      let lastTokenFail: number | undefined;
+      context.on('response', (r: Response) => {
+        if (!isTokenCall(r.request().method(), r.url())) return;
+        if (r.status() === 200) resolveToken(r);
+        else lastTokenFail = r.status();
+      });
       const sessionReq = context.waitForEvent('request', {
         predicate: (r: Request) => isSessionParamsCall(r.url()),
         timeout,
       });
       sessionReq.catch(() => undefined);
       const closed = this.whenClosed(context, page);
+      const timedOut = new Promise<'timeout'>((res) => setTimeout(() => res('timeout'), timeout));
 
       await page.goto(SANTANDER.loginEntryUrl).catch(() => undefined);
       // The holder opens this window in the background; ask for the front, once.
       await page.bringToFront().catch(() => undefined);
 
       const settled = await Promise.race([
-        tokenAnswer.then((r) => ({ kind: 'token' as const, r })).catch(() => ({ kind: 'fail' as const })),
+        token200.then((r) => ({ kind: 'token' as const, r })),
         closed.then(() => ({ kind: 'closed' as const })),
+        timedOut.then(() => ({ kind: 'timeout' as const })),
       ]);
-      if (settled.kind === 'closed') throw new LoginCancelled(this.slug, 'closed');
-      if (settled.kind === 'fail') throw new LoginCancelled(this.slug, 'timeout');
-      if (settled.r.status() !== 200) {
-        throw new BankError(this.slug, `El banco respondió ${settled.r.status()} al entregar el token.`);
+      if (settled.kind !== 'token') {
+        // No 200 token arrived. If the endpoint refused the grant, surface that
+        // (a 403 is the bank declining, not a user cancel); else the user closed
+        // the window or ran out of time. One attempt, never retried (ADR-004).
+        if (lastTokenFail !== undefined) {
+          const msg = `El banco respondió ${lastTokenFail} al entregar el token.`;
+          throw lastTokenFail === 403 ? new BankBlocked(this.slug, msg) : new BankError(this.slug, msg);
+        }
+        throw new LoginCancelled(this.slug, settled.kind === 'timeout' ? 'timeout' : 'closed');
       }
       const tokenJson = await settled.r.json().catch(() => undefined);
 
