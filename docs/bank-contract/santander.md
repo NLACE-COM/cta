@@ -257,6 +257,38 @@ Observed 2026-10-14 (field names and value types only):
 - The login app maps error codes to its own messages (`modal-error`,
   `OTP_EXPIRED`, "Challenge not found."); none was seen.
 
+## Login refused in an automated browser (observed 2026-12-11)
+
+Two attended logins were run the same day in cta's **visible Playwright Chromium**
+("Google Chrome for Testing") on the real personas page, an account holder at the
+keyboard typing everything (ADR-006). No identity, RUT or account value was
+captured or is recorded here.
+
+- **First login:** cta aborted on a non-200 answer at the `oauth2/token` endpoint.
+  Investigation showed this was cta's own capture reacting to an earlier,
+  non-final response of the DSS token flow, not the bank refusing — the capture
+  now waits for the flow's first `200` (see Driver). So the first login is not
+  evidence about the bank.
+- **Second login (capture fixed):** the holder completed the login form and the
+  bank refused the sign-in, showing its own message verbatim:
+  > «Ocurrió un error al ingresar a tu banco en línea. Por favor, inténtalo
+  > nuevamente. Si el error persiste, vuelve más tarde.»
+  No `200` token was issued, so no session or grant was obtained. No second factor
+  was reached.
+
+The same person's ordinary browser signs in without this error, so this is the
+bank declining the automated browser, not a cta fault. cta did not retry beyond
+the two agreed attempts and did not evade the control — no fingerprint or
+user-agent spoofing, no bot-detection evasion (ADR-004).
+
+**Conclusion:** as observed on 2026-12-11, Santander is **not readable under
+ADR-004 with a plain visible Playwright Chromium.** The bank's own words
+("inténtalo nuevamente … vuelve más tarde") leave open whether this is permanent
+or a tightening that varies; reading it would require evading a bank control,
+which ADR-004 forbids, so the correct outcome is to record it as not readable
+today rather than to work around it. The driver (below) stays as unverified work,
+blocked by the bank.
+
 ## Second factor on writes (for a future ADR-008 surface)
 
 Not observed. The code names SuperClave, Santander Pass, OTP, QR and
@@ -298,9 +330,49 @@ paths, key names and formats (digits → `9`) were written.
   a **trailing minus** for negatives (`9-`); balance fields are unsigned
   integer strings; `chargePaymentFlag` is a letter code.
 
+## Driver (`feat/santander-driver`, written 2026-12-11)
+
+Code and pure-parser tests only, over fakes; **not live-verified, and blocked by
+the bank** (see "Login refused in an automated browser", 2026-12-11). It stays as
+work: the reads were never exercised against a live grant.
+
+- **Shape.** `banks/santander/config.ts` (hosts, endpoints, product map, header
+  allowlist, all cited); pure parsers `login-answer.ts` (grant + accounts from
+  the token answer), `properties.ts` (read config from the public bundle),
+  `reads.ts` (`balances`/`transactions` bodies and answers, `judgeApiAnswer`,
+  header assembly), `login-flow.ts` (request matchers). Playwright glue in
+  `node/banks/santander-driver.ts`, lazy-loaded; one line in `node.ts`.
+- **Login.** Ends on the first `200` answer of the page's own `oauth2/token`
+  flow and the `session/v1/parameters` request; `access_token` and the four
+  product fields come from the token answer; identity in the answer is dropped.
+  The DSS token endpoint can answer more than once, so the capture waits for the
+  first `200` (its body carries the products), not the first response at that
+  path; if no `200` arrives and the window closes or times out, a prior `403`
+  there is surfaced as a bank block. (This was corrected on 2026-12-11 after the
+  first login aborted on an earlier non-final `403`.)
+- **Reads.** `readMode: 'http'`; `cuentas` from the captured grant (no request);
+  `saldo`/`movimientos` POST `balances`/`transactions` with
+  `{accountId, currency, commercialGroup[, openingDate, closingDate]}`;
+  `movimientos` defaults to a 90-day window and reports `cobertura`; `tarjetas`
+  → `NotYetSupported` (`TCR` not observed). `401` → `NotAuthenticated`, `403`
+  or a non-JSON `200` → `BankBlocked`; one attempt, no retry (ADR-004/015).
+- **Read-header source — unresolved, blocks live use.** ADR
+  `santander-read-headers-source` (Proposed) has the driver take
+  `x-santander-client-id`, `x-schema-id`, `x-b3-spanid` and the service base URL
+  from the plain public `properties.js` (`propertiesGlobalCuentas`), and
+  `x-client-code` and `x-organization-code` from the page's own
+  `session/v1/parameters` call. **This disagrees with the equality probe above**,
+  which found `x-client-code` and `x-organization-code` *equal between the public
+  config and the page* (so present in some public config), while a 2026-12-11
+  fetch of `properties.js` found neither code in `propertiesGlobalCuentas`. The
+  first attended login must settle where those two codes come from before this
+  driver is trusted; until then the header source is a guess the ADR records.
+
 ## Not yet observed
 
 - The `accountId` concatenation compared on the wire (the driver's first live
   login).
+- **Where `x-client-code` and `x-organization-code` come from** (public config
+  object vs. the page's `session/v1/parameters` call) — see Driver above.
 - How far back `transactions` goes; paging.
 - Credit-card reads (`TCR`) and their service; what a read answers past `exp`.
