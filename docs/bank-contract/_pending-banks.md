@@ -77,8 +77,10 @@ Driver scope: `cuentas`, `saldo`, `movimientos` (with `--desde`/`--hasta`);
 
 ## Itaú (`itau`, code 039) — not started
 
-**Readable under ADR-004?** Unknown. Needs the first attended spike. Nothing is
-observed yet; no assumptions.
+**Readable under ADR-004?** Unknown. Needs the first attended spike. The public
+spike (below) shows the public site sits behind an Imperva/Incapsula edge that
+hard-blocks a plain non-browser client; nothing about the login app or its reads
+is observed yet.
 
 **Already in the repo:** nothing.
 
@@ -86,13 +88,24 @@ observed yet; no assumptions.
 path differs from BCI/Santander (e.g. a different session model or a required
 second factor at login), and the driver with fake tests.
 
+**Public spike (done 2026-12-11, public GETs, honest client, no session, no
+cookies)**
+- `https://www.itau.cl` and `https://www.itau.cl/personas` both answer
+  **`403 Forbidden`** to a plain non-browser client, served from an
+  **Imperva/Incapsula** edge (`X-Iinfo` header, `visid_incap_*` /
+  `incap_ses_*` cookies on `.itau.cl`). No login app, bundle or endpoint is
+  reachable this way.
+- cta does not spoof a browser user-agent or defeat the edge (ADR-004), so the
+  login host, the app's stack (SPA vs server-rendered) and any
+  CAPTCHA/fingerprint scripts can only be mapped inside the **attended visible
+  browser**, where the person's real Chromium passes the edge as itself.
+
 **Spike plan (attended, observe only — no driver yet)**
-Pre-login, public pages only (no cookies, plain GETs), to map the ground:
-- Record the personas login entry (Itaú Chile personas banking), the login app's
-  stack (SPA vs server-rendered), and any bot-management / CAPTCHA / fingerprint
-  scripts on the login host. If a CAPTCHA or bot wall blocks a plain visible
-  browser, the spike stops and the bank's words are recorded: result "no
-  readable under ADR-004".
+Pre-login, inside the visible browser (the public GETs above are already done):
+- Record the personas login entry, the login app's stack (SPA vs
+  server-rendered), and any bot-management / CAPTCHA / fingerprint scripts on the
+  login host. If a CAPTCHA or bot wall blocks the visible browser, the spike
+  stops and the bank's words are recorded: result "no readable under ADR-004".
 Attended login (Cristian at the keyboard):
 1. Open Itaú personas login in a visible browser; he types RUT + clave and any
    second factor. Record whether a second factor is required at login and of
@@ -115,22 +128,39 @@ Attended login (Cristian at the keyboard):
 
 ## Banco de Chile (`bancochile`, code 001) — not started
 
-**Readable under ADR-004?** Unknown. Needs the first attended spike. Nothing is
-observed yet. (Slug to confirm at spike time: `bancochile` proposed; its code is
-001, with `001` as an alias per the bank-code convention.)
+**Readable under ADR-004?** Unknown. Needs the first attended spike. The public
+spike (below) shows an Imperva/Incapsula edge and hCaptcha on the public surface;
+nothing about the login app or its reads is observed yet. (Slug to confirm at
+spike time: `bancochile` proposed; its code is 001, with `001` as an alias per
+the bank-code convention.)
 
 **Already in the repo:** nothing.
 
 **Missing:** the contract (`docs/bank-contract/bancochile.md`), an ADR if the
 read path is new, and the driver with fake tests.
 
+**Public spike (done 2026-12-11, public GETs, honest client, no session, no
+cookies)**
+- `https://www.bancochile.cl` → `301` to `sitiospublicos.bancochile.cl/personas`,
+  then a `307` served from an **Imperva/Incapsula** edge (`X-Iinfo`,
+  `visid_incap_*` / `incap_ses_*` cookies on `.bancochile.cl`). The login portal
+  `https://portales.bancochile.cl` sits behind the same edge.
+- The public homepage's own **Content-Security-Policy** (returned in the response
+  headers, so disclosed by the bank) names the host topology the login and reads
+  likely use: `portales.bancochile.cl`, `gw.api.bancochile.cl`,
+  `sitiospublico.api.bancochile.cl`, `metrics.bancochile.cl`, plus
+  `cuentacorrienteonline.bancochile.cl`. It also loads **hCaptcha**
+  (`js.hcaptcha.com`, `newassets.hcaptcha.com`) and Dynatrace/New Relic RUM —
+  i.e. bot/fraud instrumentation on the public surface.
+- cta does not spoof a browser or solve a CAPTCHA (ADR-004). The login app's
+  stack, whether hCaptcha gates the login itself, and the read endpoints are
+  mapped inside the **attended visible browser** only. If hCaptcha or the edge
+  challenges the visible browser at login, the spike stops with the bank's words:
+  result "no readable under ADR-004".
+
 **Spike plan (attended, observe only — no driver yet)**
-Same shape as Itaú:
-Pre-login, public pages only: record the personas login entry (portal.bancochile),
-the login app's stack, and any bot-management / CAPTCHA / fingerprint scripts.
-Banco de Chile is known for a stricter login (it may require a second factor
-on login itself); if it does, that is recorded and the driver reflects it. Stop
-and record verbatim if a plain visible browser is challenged.
+Pre-login, inside the visible browser (the public GETs above are already done);
+note Banco de Chile may require a second factor on login itself — record it if so.
 Attended login (Cristian at the keyboard):
 1. Open the personas login in a visible browser; he types everything. Record the
    second-factor requirement at login and its kind.
